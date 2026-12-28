@@ -1,0 +1,969 @@
+-- تحميل مكتبة Rayfield بأمان
+local success, Rayfield = pcall(function()
+    return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+end)
+
+if not success or not Rayfield then
+    warn("فشل تحميل واجهة Rayfield.")
+    return
+end
+
+-- الخدمات والمتغيرات
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local TeleportService = game:GetService("TeleportService")
+local VirtualUser = game:GetService("VirtualUser")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+
+local WalkSpeedValue = 16
+local JumpPowerValue = 50
+local GravityValue = 196.2
+local HipHeightValue = 0
+local SpinSpeed = 0
+
+local InfJumpEnabled = false
+local AutoJumpEnabled = false
+local AntiSitEnabled = false
+local FreezeEnabled = false
+local NoclipEnabled = false
+local FlyEnabled = false
+local FlySpeed = 60
+local FlyUseCameraPitch = true
+local MobileFlyGuiEnabled = false
+local MobileVerticalInput = 0 -- 1 صعود، -1 نزول، 0 متوقف
+
+local AntiAfkEnabled = false
+local AntiRagdollEnabled = false
+local ClickTpEnabled = false
+local SpectateEnabled = false
+local ESPEnabled = false
+local NameESPEnabled = false
+local DistanceESPEnabled = false
+local TracersEnabled = false
+local CrosshairEnabled = false
+local FullBrightEnabled = false
+local NoFogEnabled = false
+local SavedCFrame = nil
+
+local MobileFlyGui = nil
+local CrosshairGui = nil
+local TracerLines = {}
+local SelectedPlayer = nil
+
+local OriginalLighting = {
+    Brightness = Lighting.Brightness,
+    ClockTime = Lighting.ClockTime,
+    FogEnd = Lighting.FogEnd,
+    FogStart = Lighting.FogStart,
+    GlobalShadows = Lighting.GlobalShadows,
+}
+
+-- نافذة Rayfield
+local Window = Rayfield:CreateWindow({
+    Name = "Townly hub | نسخه تجريبيه",
+    LoadingTitle = "جاري تحميل Townly hub...",
+    LoadingSubtitle = "نسخه تجريبيه",
+    ConfigurationSaving = { Enabled = false },
+    KeySystem = true,
+    KeySettings = {
+        Title = "نظام التحقق | Key System",
+        Subtitle = "أدخل المفتاح للمتابعة",
+        Note = "المفتاح هو: T2027",
+        FileName = "TownlyHubKey",
+        SaveKey = true,
+        GrabKeyFromSite = false,
+        Key = { "T2027" },
+    },
+})
+
+local function getRoot(char)
+    return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function getHum(char)
+    return char and char:FindFirstChildOfClass("Humanoid")
+end
+
+local function copyToClipboard(text, label)
+    local copied = false
+    if setclipboard then
+        pcall(function()
+            setclipboard(text)
+            copied = true
+        end)
+    elseif toclipboard then
+        pcall(function()
+            toclipboard(text)
+            copied = true
+        end)
+    end
+
+    Rayfield:Notify({
+        Title = copied and "تم النسخ" or "تعذر النسخ التلقائي",
+        Content = copied and ("تم نسخ " .. label .. ": " .. text) or ("المنفذ لا يدعم النسخ التلقائي. البيانات: " .. text),
+        Duration = 5,
+        Image = 4483362458,
+    })
+end
+
+local function setCrosshair(enable)
+    CrosshairEnabled = enable
+    if CrosshairGui then
+        CrosshairGui:Destroy()
+        CrosshairGui = nil
+    end
+    if not enable then return end
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "TownlyCrosshair"
+    gui.ResetOnSpawn = false
+    gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+    local dot = Instance.new("Frame")
+    dot.Size = UDim2.new(0, 6, 0, 6)
+    dot.AnchorPoint = Vector2.new(0.5, 0.5)
+    dot.Position = UDim2.new(0.5, 0, 0.5, 0)
+    dot.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    dot.BorderSizePixel = 0
+    dot.Parent = gui
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(1, 0)
+    corner.Parent = dot
+
+    CrosshairGui = gui
+end
+
+-- أزرار صعود/نزول للموبايل (Delta)
+local function setMobileFlyGui(enable)
+    MobileFlyGuiEnabled = enable
+    if MobileFlyGui then
+        MobileFlyGui:Destroy()
+        MobileFlyGui = nil
+    end
+    MobileVerticalInput = 0
+    if not enable then return end
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "TownlyMobileFlyGui"
+    gui.ResetOnSpawn = false
+    gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+    local function makeBtn(text, yPos, dir)
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(0, 74, 0, 50)
+        btn.Position = UDim2.new(1, -92, 0.55, yPos)
+        btn.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
+        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        btn.Font = Enum.Font.GothamBold
+        btn.TextSize = 14
+        btn.Text = text
+        btn.Parent = gui
+
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0, 10)
+        corner.Parent = btn
+
+        btn.MouseButton1Down:Connect(function() MobileVerticalInput = dir end)
+        btn.MouseButton1Up:Connect(function() MobileVerticalInput = 0 end)
+        btn.MouseLeave:Connect(function() MobileVerticalInput = 0 end)
+    end
+
+    makeBtn("UP ↑", -58, 1)
+    makeBtn("DOWN ↓", 4, -1)
+    MobileFlyGui = gui
+end
+
+local function clearFlyForces()
+    local root = getRoot(LocalPlayer.Character)
+    local hum = getHum(LocalPlayer.Character)
+    if root then
+        for _, name in ipairs({ "TownlyFlyVel", "TownlyFlyGyro" }) do
+            local obj = root:FindFirstChild(name)
+            if obj then obj:Destroy() end
+        end
+    end
+    if hum then hum.PlatformStand = false end
+end
+
+local function applyESP(player, char)
+    if player == LocalPlayer or not char then return end
+    pcall(function()
+        if ESPEnabled and not char:FindFirstChild("TownlyHighlight") then
+            local h = Instance.new("Highlight")
+            h.Name = "TownlyHighlight"
+            h.FillColor = Color3.fromRGB(255, 70, 70)
+            h.OutlineColor = Color3.fromRGB(255, 255, 255)
+            h.FillTransparency = 0.55
+            h.Parent = char
+        end
+
+        local head = char:FindFirstChild("Head")
+        if (NameESPEnabled or DistanceESPEnabled) and head then
+            local tag = head:FindFirstChild("TownlyTag")
+            if not tag then
+                tag = Instance.new("BillboardGui")
+                tag.Name = "TownlyTag"
+                tag.Size = UDim2.new(0, 170, 0, 42)
+                tag.StudsOffset = Vector3.new(0, 2.5, 0)
+                tag.AlwaysOnTop = true
+                tag.Parent = head
+
+                local lbl = Instance.new("TextLabel")
+                lbl.Name = "Label"
+                lbl.Size = UDim2.new(1, 0, 1, 0)
+                lbl.BackgroundTransparency = 1
+                lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+                lbl.TextStrokeTransparency = 0.2
+                lbl.TextScaled = true
+                lbl.Parent = tag
+            end
+        end
+    end)
+end
+
+local function clearESP(char, highlight, tag)
+    if not char then return end
+    pcall(function()
+        if highlight then
+            local h = char:FindFirstChild("TownlyHighlight")
+            if h then h:Destroy() end
+        end
+        if tag then
+            local head = char:FindFirstChild("Head")
+            local t = head and head:FindFirstChild("TownlyTag")
+            if t then t:Destroy() end
+        end
+    end)
+end
+
+-- ==========================================
+-- 1) الطيران (مُصلّح للصعود والنزول)
+-- ==========================================
+local FlyTab = Window:CreateTab("الطيران", 4483362458)
+
+FlyTab:CreateToggle({
+    Name = "تفعيل الطيران (Fly)",
+    CurrentValue = false,
+    Flag = "THFly",
+    Callback = function(Value)
+        FlyEnabled = Value
+        if not Value then clearFlyForces() end
+    end,
+})
+
+FlyTab:CreateSlider({
+    Name = "سرعة الطيران",
+    Range = { 15, 240 },
+    Increment = 5,
+    Suffix = " Stud/s",
+    CurrentValue = 60,
+    Flag = "THFlySpeed",
+    Callback = function(Value) FlySpeed = Value end,
+})
+
+FlyTab:CreateToggle({
+    Name = "طيران حسب اتجاه الكاميرا (صعود/نزول بالأنالوج)",
+    CurrentValue = true,
+    Flag = "THFlyPitch",
+    Callback = function(Value) FlyUseCameraPitch = Value end,
+})
+
+FlyTab:CreateToggle({
+    Name = "إظهار أزرار UP / DOWN للموبايل (Delta)",
+    CurrentValue = false,
+    Flag = "THMobileFlyGui",
+    Callback = function(Value) setMobileFlyGui(Value) end,
+})
+
+-- ==========================================
+-- 2) اللاعب والحركة
+-- ==========================================
+local PlayerTab = Window:CreateTab("اللاعب", 4483362458)
+
+PlayerTab:CreateSlider({
+    Name = "سرعة المشي (WalkSpeed)",
+    Range = { 16, 250 },
+    Increment = 1,
+    Suffix = " Speed",
+    CurrentValue = 16,
+    Flag = "THSpeed",
+    Callback = function(Value)
+        WalkSpeedValue = Value
+        local hum = getHum(LocalPlayer.Character)
+        if hum then hum.WalkSpeed = Value end
+    end,
+})
+
+PlayerTab:CreateSlider({
+    Name = "قوة القفز (JumpPower)",
+    Range = { 50, 350 },
+    Increment = 5,
+    Suffix = " Jump",
+    CurrentValue = 50,
+    Flag = "THJump",
+    Callback = function(Value)
+        JumpPowerValue = Value
+        local hum = getHum(LocalPlayer.Character)
+        if hum then
+            hum.UseJumpPower = true
+            hum.JumpPower = Value
+        end
+    end,
+})
+
+PlayerTab:CreateSlider({
+    Name = "ارتفاع الشخصية (HipHeight)",
+    Range = { 0, 20 },
+    Increment = 1,
+    Suffix = " H",
+    CurrentValue = 0,
+    Flag = "THHipHeight",
+    Callback = function(Value)
+        HipHeightValue = Value
+        local hum = getHum(LocalPlayer.Character)
+        if hum then hum.HipHeight = Value end
+    end,
+})
+
+PlayerTab:CreateSlider({
+    Name = "الجاذبية (Gravity)",
+    Range = { 20, 300 },
+    Increment = 2,
+    Suffix = " G",
+    CurrentValue = 196,
+    Flag = "THGravity",
+    Callback = function(Value)
+        GravityValue = Value
+        Workspace.Gravity = Value
+    end,
+})
+
+PlayerTab:CreateSlider({
+    Name = "دوران الشخصية (Spinbot)",
+    Range = { 0, 50 },
+    Increment = 1,
+    Suffix = " Spin",
+    CurrentValue = 0,
+    Flag = "THSpin",
+    Callback = function(Value) SpinSpeed = Value end,
+})
+
+PlayerTab:CreateToggle({
+    Name = "قفز لا نهائي (Infinite Jump)",
+    CurrentValue = false,
+    Flag = "THInfJump",
+    Callback = function(Value) InfJumpEnabled = Value end,
+})
+
+PlayerTab:CreateToggle({
+    Name = "قفز تلقائي (Auto Jump)",
+    CurrentValue = false,
+    Flag = "THAutoJump",
+    Callback = function(Value) AutoJumpEnabled = Value end,
+})
+
+PlayerTab:CreateToggle({
+    Name = "منع الجلوس التلقائي (Anti Sit)",
+    CurrentValue = false,
+    Flag = "THAntiSit",
+    Callback = function(Value) AntiSitEnabled = Value end,
+})
+
+PlayerTab:CreateToggle({
+    Name = "تثبيت الشخصية (Freeze)",
+    CurrentValue = false,
+    Flag = "THFreeze",
+    Callback = function(Value)
+        FreezeEnabled = Value
+        local root = getRoot(LocalPlayer.Character)
+        if root then root.Anchored = Value end
+    end,
+})
+
+PlayerTab:CreateToggle({
+    Name = "اختراق الجدران (Noclip)",
+    CurrentValue = false,
+    Flag = "THNoclip",
+    Callback = function(Value) NoclipEnabled = Value end,
+})
+
+PlayerTab:CreateToggle({
+    Name = "مقاومة السقوط (Anti Ragdoll)",
+    CurrentValue = false,
+    Flag = "THAntiRagdoll",
+    Callback = function(Value) AntiRagdollEnabled = Value end,
+})
+
+PlayerTab:CreateButton({
+    Name = "إعادة توليد فورية في نفس المكان",
+    Callback = function()
+        local char = LocalPlayer.Character
+        local root = getRoot(char)
+        if char and root then
+            local saved = root.CFrame
+            char:BreakJoints()
+            LocalPlayer.CharacterAdded:Wait()
+            task.wait(0.25)
+            local newRoot = getRoot(LocalPlayer.Character)
+            if newRoot then newRoot.CFrame = saved end
+        end
+    end,
+})
+
+PlayerTab:CreateButton({
+    Name = "إعادة توليد الشخصية (Reset)",
+    Callback = function()
+        local char = LocalPlayer.Character
+        if char then char:BreakJoints() end
+    end,
+})
+
+-- ==========================================
+-- 3) التنقل والانتقال
+-- ==========================================
+local TpTab = Window:CreateTab("التنقل", 4483362458)
+
+local PlayerDrop = TpTab:CreateDropdown({
+    Name = "اختر لاعباً",
+    Options = (function()
+        local t = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer then table.insert(t, p.Name) end
+        end
+        if #t == 0 then table.insert(t, "لا يوجد لاعبون") end
+        return t
+    end)(),
+    CurrentOption = {},
+    Flag = "THPlayerDrop",
+    Callback = function(opt) SelectedPlayer = type(opt) == "table" and opt[1] or opt end,
+})
+
+TpTab:CreateButton({
+    Name = "تحديث قائمة اللاعبين",
+    Callback = function()
+        local t = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer then table.insert(t, p.Name) end
+        end
+        if #t == 0 then table.insert(t, "لا يوجد لاعبون") end
+        PlayerDrop:Refresh(t, true)
+    end,
+})
+
+TpTab:CreateButton({
+    Name = "انتقال إلى اللاعب",
+    Callback = function()
+        local target = SelectedPlayer and Players:FindFirstChild(SelectedPlayer)
+        local myRoot = getRoot(LocalPlayer.Character)
+        local tRoot = target and getRoot(target.Character)
+        if myRoot and tRoot then myRoot.CFrame = tRoot.CFrame * CFrame.new(0, 0, -3) end
+    end,
+})
+
+TpTab:CreateButton({
+    Name = "انتقال خلف اللاعب",
+    Callback = function()
+        local target = SelectedPlayer and Players:FindFirstChild(SelectedPlayer)
+        local myRoot = getRoot(LocalPlayer.Character)
+        local tRoot = target and getRoot(target.Character)
+        if myRoot and tRoot then myRoot.CFrame = tRoot.CFrame * CFrame.new(0, 0, 4) end
+    end,
+})
+
+TpTab:CreateButton({
+    Name = "انتقال فوق اللاعب",
+    Callback = function()
+        local target = SelectedPlayer and Players:FindFirstChild(SelectedPlayer)
+        local myRoot = getRoot(LocalPlayer.Character)
+        local tRoot = target and getRoot(target.Character)
+        if myRoot and tRoot then myRoot.CFrame = tRoot.CFrame * CFrame.new(0, 10, 0) end
+    end,
+})
+
+TpTab:CreateButton({
+    Name = "انتقال إلى أقرب لاعب",
+    Callback = function()
+        local myRoot = getRoot(LocalPlayer.Character)
+        if not myRoot then return end
+        local closest, dist = nil, math.huge
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer then
+                local r = getRoot(p.Character)
+                if r then
+                    local d = (myRoot.Position - r.Position).Magnitude
+                    if d < dist then
+                        dist = d
+                        closest = r
+                    end
+                end
+            end
+        end
+        if closest then myRoot.CFrame = closest.CFrame * CFrame.new(0, 0, -3) end
+    end,
+})
+
+TpTab:CreateToggle({
+    Name = "مراقبة اللاعب المحدد (Spectate)",
+    CurrentValue = false,
+    Flag = "THSpectate",
+    Callback = function(Value)
+        SpectateEnabled = Value
+        if not Value and Workspace.CurrentCamera then
+            local hum = getHum(LocalPlayer.Character)
+            if hum then Workspace.CurrentCamera.CameraSubject = hum end
+        end
+    end,
+})
+
+TpTab:CreateToggle({
+    Name = "انتقال بالضغط (Click TP)",
+    CurrentValue = false,
+    Flag = "THClickTP",
+    Callback = function(Value) ClickTpEnabled = Value end,
+})
+
+TpTab:CreateButton({
+    Name = "حفظ موقعي",
+    Callback = function()
+        local root = getRoot(LocalPlayer.Character)
+        if root then SavedCFrame = root.CFrame end
+    end,
+})
+
+TpTab:CreateButton({
+    Name = "الرجوع للموقع المحفوظ",
+    Callback = function()
+        local root = getRoot(LocalPlayer.Character)
+        if root and SavedCFrame then root.CFrame = SavedCFrame end
+    end,
+})
+
+-- ==========================================
+-- 4) الرؤية والعالم
+-- ==========================================
+local VisualsTab = Window:CreateTab("الرؤية", 4483362458)
+
+VisualsTab:CreateToggle({
+    Name = "تحديد اللاعبين (Highlight ESP)",
+    CurrentValue = false,
+    Flag = "THESP",
+    Callback = function(Value)
+        ESPEnabled = Value
+        for _, p in ipairs(Players:GetPlayers()) do
+            if Value then applyESP(p, p.Character) else clearESP(p.Character, true, false) end
+        end
+    end,
+})
+
+VisualsTab:CreateToggle({
+    Name = "أسماء اللاعبين (Name ESP)",
+    CurrentValue = false,
+    Flag = "THNameESP",
+    Callback = function(Value)
+        NameESPEnabled = Value
+        for _, p in ipairs(Players:GetPlayers()) do
+            if Value or DistanceESPEnabled then applyESP(p, p.Character) else clearESP(p.Character, false, true) end
+        end
+    end,
+})
+
+VisualsTab:CreateToggle({
+    Name = "إظهار المسافة (Distance ESP)",
+    CurrentValue = false,
+    Flag = "THDistESP",
+    Callback = function(Value)
+        DistanceESPEnabled = Value
+        for _, p in ipairs(Players:GetPlayers()) do
+            if Value or NameESPEnabled then applyESP(p, p.Character) else clearESP(p.Character, false, true) end
+        end
+    end,
+})
+
+VisualsTab:CreateToggle({
+    Name = "خطوط نحو اللاعبين (Tracers)",
+    CurrentValue = false,
+    Flag = "THTracers",
+    Callback = function(Value)
+        TracersEnabled = Value
+        if not Value then
+            for _, line in pairs(TracerLines) do
+                pcall(function() line:Remove() end)
+            end
+            table.clear(TracerLines)
+        end
+    end,
+})
+
+VisualsTab:CreateToggle({
+    Name = "مؤشر منتصف الشاشة (Crosshair)",
+    CurrentValue = false,
+    Flag = "THCrosshair",
+    Callback = function(Value) setCrosshair(Value) end,
+})
+
+VisualsTab:CreateToggle({
+    Name = "إضاءة كاملة (FullBright)",
+    CurrentValue = false,
+    Flag = "THFullBright",
+    Callback = function(Value)
+        FullBrightEnabled = Value
+        if Value then
+            Lighting.Brightness = 2.5
+            Lighting.ClockTime = 14
+            Lighting.FogEnd = 100000
+            Lighting.GlobalShadows = false
+        else
+            Lighting.Brightness = OriginalLighting.Brightness
+            Lighting.ClockTime = OriginalLighting.ClockTime
+            Lighting.FogEnd = OriginalLighting.FogEnd
+            Lighting.GlobalShadows = OriginalLighting.GlobalShadows
+        end
+    end,
+})
+
+VisualsTab:CreateToggle({
+    Name = "إزالة الضباب (No Fog)",
+    CurrentValue = false,
+    Flag = "THNoFog",
+    Callback = function(Value)
+        NoFogEnabled = Value
+        if Value then
+            Lighting.FogStart = 1e6
+            Lighting.FogEnd = 1e6
+        else
+            Lighting.FogStart = OriginalLighting.FogStart
+            Lighting.FogEnd = OriginalLighting.FogEnd
+        end
+    end,
+})
+
+VisualsTab:CreateButton({
+    Name = "إزالة القوام (Remove Textures)",
+    Callback = function()
+        pcall(function()
+            for _, obj in ipairs(Workspace:GetDescendants()) do
+                if obj:IsA("Texture") or obj:IsA("Decal") then
+                    obj:Destroy()
+                end
+            end
+        end)
+        Rayfield:Notify({ Title = "Remove Textures", Content = "تمت إزالة القوام.", Duration = 3, Image = 4483362458 })
+    end,
+})
+
+VisualsTab:CreateSlider({
+    Name = "زاوية الرؤية (FOV)",
+    Range = { 60, 120 },
+    Increment = 2,
+    Suffix = " FOV",
+    CurrentValue = 70,
+    Flag = "THFOV",
+    Callback = function(Value)
+        if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView = Value end
+    end,
+})
+
+-- ==========================================
+-- 5) السيرفر والخدمات
+-- ==========================================
+local MiscTab = Window:CreateTab("السيرفر", 4483362458)
+
+MiscTab:CreateToggle({
+    Name = "منع الطرد (Anti-AFK)",
+    CurrentValue = false,
+    Flag = "THAntiAFK",
+    Callback = function(Value) AntiAfkEnabled = Value end,
+})
+
+MiscTab:CreateButton({
+    Name = "تحسين الفريمات (Boost FPS)",
+    Callback = function()
+        pcall(function()
+            settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+            Lighting.GlobalShadows = false
+            for _, obj in ipairs(Workspace:GetDescendants()) do
+                if obj:IsA("BasePart") then
+                    obj.Material = Enum.Material.SmoothPlastic
+                elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") then
+                    obj.Enabled = false
+                end
+            end
+        end)
+        Rayfield:Notify({ Title = "FPS Boost", Content = "تم تقليل المؤثرات لرفع الأداء.", Duration = 3, Image = 4483362458 })
+    end,
+})
+
+MiscTab:CreateButton({
+    Name = "وضع رسومات منخفضة (Low Graphics)",
+    Callback = function()
+        pcall(function()
+            Lighting.GlobalShadows = false
+            Lighting.FogEnd = 1e6
+            for _, obj in ipairs(Lighting:GetChildren()) do
+                if obj:IsA("PostEffect") or obj:IsA("Atmosphere") then
+                    obj.Enabled = false
+                end
+            end
+        end)
+        Rayfield:Notify({ Title = "Low Graphics", Content = "تم تعطيل المؤثرات البصرية الثقيلة.", Duration = 3, Image = 4483362458 })
+    end,
+})
+
+MiscTab:CreateButton({
+    Name = "نسخ PlaceId / JobId",
+    Callback = function()
+        copyToClipboard("PlaceId: " .. tostring(game.PlaceId) .. " | JobId: " .. tostring(game.JobId), "بيانات السيرفر")
+    end,
+})
+
+MiscTab:CreateButton({
+    Name = "نسخ معلومات الماب",
+    Callback = function()
+        copyToClipboard("Name: " .. tostring(game.Name) .. " | PlaceId: " .. tostring(game.PlaceId), "معلومات الماب")
+    end,
+})
+
+MiscTab:CreateButton({
+    Name = "إعادة دخول السيرفر (Rejoin)",
+    Callback = function()
+        TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+    end,
+})
+
+MiscTab:CreateButton({
+    Name = "تبديل السيرفر (Server Hop)",
+    Callback = function()
+        local ok, res = pcall(function()
+            return game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100")
+        end)
+        if ok and res then
+            local data = game:GetService("HttpService"):JSONDecode(res)
+            for _, srv in ipairs(data.data or {}) do
+                if srv.playing < srv.maxPlayers and srv.id ~= game.JobId then
+                    TeleportService:TeleportToPlaceInstance(game.PlaceId, srv.id, LocalPlayer)
+                    break
+                end
+            end
+        end
+    end,
+})
+
+-- ==========================================
+-- 6) البلاغ عن خطاء
+-- ==========================================
+local ReportTab = Window:CreateTab("البلاغ عن خطاء", 4483362458)
+
+ReportTab:CreateSection("قنوات التواصل والإبلاغ")
+
+ReportTab:CreateButton({
+    Name = "نسخ حساب التيك توك (TikTok)",
+    Callback = function()
+        copyToClipboard("@lo_lo8o", "تيك توك")
+    end,
+})
+
+ReportTab:CreateButton({
+    Name = "نسخ معرف التيلجرام (Telegram)",
+    Callback = function()
+        copyToClipboard("@Nerx71", "تيلجرام")
+    end,
+})
+
+ReportTab:CreateParagraph({
+    Title = "معلومات التواصل",
+    Content = "TikTok: @lo_lo8o\nTelegram: @Nerx71",
+})
+
+ReportTab:CreateButton({
+    Name = "نسخ قالب بلاغ جاهز",
+    Callback = function()
+        local template = table.concat({
+            "بلاغ عن خطأ في السكربت:",
+            "- اسم الماب: " .. tostring(game.Name),
+            "- PlaceId: " .. tostring(game.PlaceId),
+            "- وصف الخطأ: ",
+            "- التواصل: TikTok (@lo_lo8o) / Telegram (@Nerx71)",
+        }, "\n")
+        copyToClipboard(template, "قالب البلاغ")
+    end,
+})
+
+-- الأحداث والحلقات
+LocalPlayer.Idled:Connect(function()
+    if AntiAfkEnabled then
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new())
+    end
+end)
+
+UserInputService.JumpRequest:Connect(function()
+    if InfJumpEnabled then
+        local hum = getHum(LocalPlayer.Character)
+        if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+    end
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp or not ClickTpEnabled then return end
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        local mouse = LocalPlayer:GetMouse()
+        local root = getRoot(LocalPlayer.Character)
+        if mouse and mouse.Hit and root then
+            root.CFrame = CFrame.new(mouse.Hit.Position + Vector3.new(0, 3, 0))
+        end
+    end
+end)
+
+RunService.Stepped:Connect(function()
+    local char = LocalPlayer.Character
+    if NoclipEnabled and char then
+        for _, part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") and part.CanCollide then
+                part.CanCollide = false
+            end
+        end
+    end
+end)
+
+RunService.Heartbeat:Connect(function(dt)
+    local char = LocalPlayer.Character
+    local hum = getHum(char)
+    local root = getRoot(char)
+    local cam = Workspace.CurrentCamera
+
+    if root and root.Anchored ~= FreezeEnabled then
+        root.Anchored = FreezeEnabled
+    end
+
+    if hum then
+        if WalkSpeedValue ~= 16 and hum.WalkSpeed ~= WalkSpeedValue then hum.WalkSpeed = WalkSpeedValue end
+        if JumpPowerValue ~= 50 and hum.JumpPower ~= JumpPowerValue then
+            hum.UseJumpPower = true
+            hum.JumpPower = JumpPowerValue
+        end
+        if HipHeightValue > 0 and hum.HipHeight ~= HipHeightValue then
+            hum.HipHeight = HipHeightValue
+        end
+        if AntiSitEnabled and hum.Sit then
+            hum.Sit = false
+            hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        end
+        if AutoJumpEnabled and hum.FloorMaterial ~= Enum.Material.Air then
+            hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        end
+        if AntiRagdollEnabled and (hum:GetState() == Enum.HumanoidStateType.Physics or hum:GetState() == Enum.HumanoidStateType.FallingDown) then
+            hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+        end
+    end
+
+    if SpectateEnabled and cam and SelectedPlayer then
+        local target = Players:FindFirstChild(SelectedPlayer)
+        local tHum = target and getHum(target.Character)
+        if tHum then cam.CameraSubject = tHum end
+    end
+
+    if root and SpinSpeed > 0 and not FlyEnabled then
+        root.CFrame = root.CFrame * CFrame.Angles(0, math.rad(SpinSpeed * 60 * dt), 0)
+    end
+
+    if FlyEnabled and root and hum and cam then
+        hum.PlatformStand = true
+        local bv = root:FindFirstChild("TownlyFlyVel") or Instance.new("BodyVelocity")
+        bv.Name = "TownlyFlyVel"
+        bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+        bv.Parent = root
+
+        local bg = root:FindFirstChild("TownlyFlyGyro") or Instance.new("BodyGyro")
+        bg.Name = "TownlyFlyGyro"
+        bg.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
+        bg.P = 3000
+        bg.CFrame = cam.CFrame
+        bg.Parent = root
+
+        local moveDir = hum.MoveDirection
+        local vertical = MobileVerticalInput
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) or UserInputService:IsKeyDown(Enum.KeyCode.E) then vertical += 1 end
+        if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.Q) then vertical -= 1 end
+
+        local velocity = Vector3.zero
+        if moveDir.Magnitude > 0 then
+            if FlyUseCameraPitch then
+                local forwardAmount = math.clamp(moveDir:Dot(cam.CFrame.LookVector.Unit), -1, 1)
+                local flatLook = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+                local rightVec = cam.CFrame.RightVector
+                local sideAmount = moveDir:Dot(rightVec)
+                local pitchY = cam.CFrame.LookVector.Y * forwardAmount
+                velocity = ((flatLook.Magnitude > 0 and flatLook.Unit * forwardAmount or Vector3.zero) + (rightVec * sideAmount)).Unit * FlySpeed
+                velocity = Vector3.new(velocity.X, (pitchY * FlySpeed) + (vertical * FlySpeed * 0.8), velocity.Z)
+            else
+                velocity = (moveDir.Unit * FlySpeed) + Vector3.new(0, vertical * FlySpeed * 0.8, 0)
+            end
+        else
+            velocity = Vector3.new(0, vertical * FlySpeed * 0.8, 0)
+        end
+
+        bv.Velocity = velocity
+        bg.CFrame = cam.CFrame
+    end
+
+    if (NameESPEnabled or DistanceESPEnabled) and root then
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer and p.Character then
+                local head = p.Character:FindFirstChild("Head")
+                local tRoot = getRoot(p.Character)
+                local tag = head and head:FindFirstChild("TownlyTag")
+                local lbl = tag and tag:FindFirstChild("Label")
+                if lbl and tRoot then
+                    local parts = {}
+                    if NameESPEnabled then table.insert(parts, p.DisplayName) end
+                    if DistanceESPEnabled then
+                        table.insert(parts, string.format("[%d studs]", math.floor((root.Position - tRoot.Position).Magnitude)))
+                    end
+                    lbl.Text = table.concat(parts, " ")
+                end
+            end
+        end
+    end
+end)
+
+RunService.RenderStepped:Connect(function()
+    local cam = Workspace.CurrentCamera
+    if not TracersEnabled or not cam then return end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then
+            local line = TracerLines[p]
+            if not line and Drawing then
+                local ok, obj = pcall(Drawing.new, "Line")
+                if ok and obj then
+                    obj.Thickness = 1.5
+                    obj.Color = Color3.fromRGB(255, 90, 90)
+                    TracerLines[p] = obj
+                    line = obj
+                end
+            end
+            local root = getRoot(p.Character)
+            if line and root then
+                local pos, onScreen = cam:WorldToViewportPoint(root.Position)
+                line.Visible = onScreen
+                if onScreen then
+                    line.From = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y)
+                    line.To = Vector2.new(pos.X, pos.Y)
+                end
+            elseif line then
+                line.Visible = false
+            end
+        end
+    end
+end)
+
+Players.PlayerAdded:Connect(function(player)
+    player.CharacterAdded:Connect(function(char)
+        task.wait(0.4)
+        if ESPEnabled or NameESPEnabled or DistanceESPEnabled then applyESP(player, char) end
+    end)
+end)
